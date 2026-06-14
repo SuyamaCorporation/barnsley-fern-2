@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>バーンズリー・シダ IFS</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  canvas { background: #0a0a0a; border-radius: 8px; max-width: 100%; height: auto; display: block; }
+  .focusable:focus-visible { outline: 2px solid #34d399; outline-offset: 2px; }
+  .param-grid input[type=number] { -moz-appearance: textfield; }
+  .param-grid input::-webkit-outer-spin-button, .param-grid input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+</style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-900 text-slate-900 dark:text-slate-100 min-h-screen">
+<main class="max-w-6xl mx-auto p-4 md:p-6">
+  <header class="mb-4">
+    <h1 class="text-2xl md:text-3xl font-bold">バーンズリー・シダ（IFS）</h1>
+    <p class="text-sm text-slate-600 dark:text-slate-400 mt-1">4 つのアフィン変換による反復関数系で描かれるフラクタル植物</p>
+  </header>
+
+  <div class="grid lg:grid-cols-[600px_1fr] gap-4">
+    <section aria-label="プレビュー" class="bg-white dark:bg-slate-800 p-2 rounded-lg shadow">
+      <canvas id="canvas" width="600" height="800" aria-label="バーンズリーシダ描画キャンバス"></canvas>
+      <div class="text-xs text-slate-500 dark:text-slate-400 mt-2 flex justify-between">
+        <span>描画点数: <span id="point-count" class="font-mono font-bold">0</span></span>
+        <span>進捗: <span id="progress" class="font-mono">0%</span></span>
+      </div>
+    </section>
+
+    <aside aria-label="コントロール" class="space-y-4">
+      <div class="bg-white dark:bg-slate-800 rounded-lg p-4 shadow">
+        <label class="block text-sm font-semibold mb-2">描画点数</label>
+        <div class="grid grid-cols-4 gap-1" role="radiogroup" aria-label="点数選択">
+          <button data-points="1000" class="point-btn py-2 rounded text-sm focusable">1K</button>
+          <button data-points="10000" class="point-btn py-2 rounded text-sm focusable">10K</button>
+          <button data-points="100000" class="point-btn py-2 rounded text-sm focusable bg-emerald-600 text-white">100K</button>
+          <button data-points="500000" class="point-btn py-2 rounded text-sm focusable">500K</button>
+        </div>
+      </div>
+
+      <div class="bg-white dark:bg-slate-800 rounded-lg p-4 shadow">
+        <label for="hue-base" class="block text-sm font-semibold mb-1">基本色相: <span id="hb-val">120</span>°</label>
+        <input type="range" id="hue-base" min="0" max="359" value="120" class="w-full focusable">
+        <label for="hue-range" class="block text-xs font-semibold mt-2 mb-1">色相変化幅: <span id="hr-val">60</span>°</label>
+        <input type="range" id="hue-range" min="0" max="180" value="60" class="w-full focusable">
+      </div>
+
+      <div class="bg-white dark:bg-slate-800 rounded-lg p-4 shadow">
+        <div class="flex justify-between items-center mb-2">
+          <h3 class="text-sm font-semibold">IFS パラメータ</h3>
+          <button id="btn-reset-params" class="text-xs bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 px-2 py-1 rounded focusable">標準値復元</button>
+        </div>
+        <div id="params-area" class="param-grid space-y-2 text-xs"></div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <button id="btn-draw" class="bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded font-semibold focusable">描画開始</button>
+        <button id="btn-png" class="bg-blue-600 hover:bg-blue-700 text-white py-2 rounded font-semibold focusable">PNG 保存</button>
+      </div>
+    </aside>
+  </div>
+
+  <details class="mt-6 bg-white dark:bg-slate-800 rounded-lg p-4 shadow">
+    <summary class="cursor-pointer font-semibold">IFS アルゴリズム</summary>
+    <div class="text-sm mt-2 space-y-2 text-slate-700 dark:text-slate-300">
+      <p>点 (x, y) に対し 4 つのアフィン変換 fₖ のいずれかを確率 pₖ で選びループします。</p>
+      <pre class="font-mono text-xs bg-slate-100 dark:bg-slate-900 p-2 rounded overflow-x-auto">x' = a·x + b·y + e
+y' = c·x + d·y + f</pre>
+      <p>マイケル・バーンズリーによる公知の標準パラメータ（葉柄 / 大葉 / 左葉 / 右葉）で「黒シダ」が描かれます。</p>
+    </div>
+  </details>
+</main>
+
+<script>
+'use strict';
+
+// 標準パラメータ
+const DEFAULT_PARAMS = [
+  { a: 0,     b: 0,    c: 0,     d: 0.16, e: 0, f: 0,   p: 0.01, name: '葉柄' },
+  { a: 0.85,  b: 0.04, c: -0.04, d: 0.85, e: 0, f: 1.6, p: 0.85, name: '大葉' },
+  { a: 0.2,   b: -0.26,c: 0.23,  d: 0.22, e: 0, f: 1.6, p: 0.07, name: '左葉' },
+  { a: -0.15, b: 0.28, c: 0.26,  d: 0.24, e: 0, f: 0.44,p: 0.07, name: '右葉' },
+];
+
+let params = JSON.parse(JSON.stringify(DEFAULT_PARAMS));
+let targetPoints = 100000;
+let animationId = null;
+
+// パラメータ復元
+try {
+  const saved = JSON.parse(localStorage.getItem('barnsley-params') || 'null');
+  if (saved && Array.isArray(saved) && saved.length === 4) params = saved;
+} catch (e) {}
+
+// パラメータUI生成
+function buildParamsUI() {
+  const area = document.getElementById('params-area');
+  area.innerHTML = '';
+  params.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'p-2 bg-slate-50 dark:bg-slate-900 rounded';
+    row.innerHTML = `
+      <div class="font-semibold mb-1">f${i+1}: ${p.name} (p=${p.p})</div>
+      <div class="grid grid-cols-6 gap-1">
+        ${['a','b','c','d','e','f'].map(k => `
+          <label class="flex flex-col">
+            <span class="text-[10px] text-slate-500">${k}</span>
+            <input type="number" step="0.01" data-idx="${i}" data-key="${k}" value="${p[k]}" class="param-input w-full p-1 text-xs rounded border border-slate-300 dark:border-slate-600 dark:bg-slate-700 focusable">
+          </label>`).join('')}
+      </div>
+    `;
+    area.appendChild(row);
+  });
+  document.querySelectorAll('.param-input').forEach(inp => {
+    inp.addEventListener('change', (e) => {
+      const idx = parseInt(e.target.dataset.idx);
+      const key = e.target.dataset.key;
+      const v = parseFloat(e.target.value);
+      if (!isNaN(v)) {
+        params[idx][key] = v;
+        saveParams();
+      }
+    });
+  });
+}
+
+function saveParams() {
+  try { localStorage.setItem('barnsley-params', JSON.stringify(params)); } catch (e) {}
+}
+
+// 描画
+function draw() {
+  if (animationId) cancelAnimationFrame(animationId);
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.fillStyle = '#0a0a0a';
+  ctx.fillRect(0, 0, W, H);
+
+  const hueBase = parseInt(document.getElementById('hue-base').value);
+  const hueRange = parseInt(document.getElementById('hue-range').value);
+
+  // 累積確率
+  const cumP = [];
+  let sum = 0;
+  for (const p of params) { sum += p.p; cumP.push(sum); }
+
+  let x = 0, y = 0;
+  let drawn = 0;
+  const BATCH = Math.max(500, Math.floor(targetPoints / 200));
+
+  // y 値範囲（バーンズリーシダの標準範囲: y ∈ [0, 10], x ∈ [-2.5, 2.5]）
+  const minY = 0, maxY = 10;
+  const minX = -2.5, maxX = 2.5;
+  const scaleX = W / (maxX - minX);
+  const scaleY = H / (maxY - minY);
+
+  function step() {
+    const remain = targetPoints - drawn;
+    const n = Math.min(BATCH, remain);
+    for (let i = 0; i < n; i++) {
+      const r = Math.random() * sum;
+      let pick = 0;
+      while (pick < cumP.length - 1 && r > cumP[pick]) pick++;
+      const p = params[pick];
+      const nx = p.a * x + p.b * y + p.e;
+      const ny = p.c * x + p.d * y + p.f;
+      x = nx; y = ny;
+
+      if (drawn > 20) { // 初期 burn-in
+        const px = (x - minX) * scaleX;
+        const py = H - (y - minY) * scaleY;
+        const yRatio = Math.max(0, Math.min(1, y / maxY));
+        const hue = (hueBase + (yRatio - 0.5) * hueRange + 360) % 360;
+        ctx.fillStyle = `hsla(${hue},80%,55%,0.85)`;
+        ctx.fillRect(px, py, 1, 1);
+      }
+      drawn++;
+    }
+    document.getElementById('point-count').textContent = drawn.toLocaleString();
+    document.getElementById('progress').textContent = Math.round(drawn / targetPoints * 100) + '%';
+    if (drawn < targetPoints) {
+      animationId = requestAnimationFrame(step);
+    } else {
+      animationId = null;
+    }
+  }
+  step();
+}
+
+// PNG 保存
+function downloadPNG() {
+  const canvas = document.getElementById('canvas');
+  canvas.toBlob((b) => {
+    const u = URL.createObjectURL(b);
+    const a = document.createElement('a');
+    a.href = u;
+    a.download = `barnsley-${Date.now()}.png`;
+    a.click();
+    URL.revokeObjectURL(u);
+  }, 'image/png');
+}
+
+// イベント
+document.querySelectorAll('.point-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.point-btn').forEach(b => b.classList.remove('bg-emerald-600', 'text-white'));
+    btn.classList.add('bg-emerald-600', 'text-white');
+    targetPoints = parseInt(btn.dataset.points);
+    draw();
+  });
+});
+document.getElementById('hue-base').addEventListener('input', (e) => {
+  document.getElementById('hb-val').textContent = e.target.value;
+});
+document.getElementById('hue-range').addEventListener('input', (e) => {
+  document.getElementById('hr-val').textContent = e.target.value;
+});
+document.getElementById('btn-draw').addEventListener('click', draw);
+document.getElementById('btn-png').addEventListener('click', downloadPNG);
+document.getElementById('btn-reset-params').addEventListener('click', () => {
+  params = JSON.parse(JSON.stringify(DEFAULT_PARAMS));
+  saveParams();
+  buildParamsUI();
+  draw();
+});
+
+buildParamsUI();
+draw();
+</script>
+</body>
+</html>
